@@ -12,6 +12,7 @@ Website for FAI Real Estate, Farah El Toubeily and Ali Ibrahim, Lebanon (Instagr
 The number strip and "All homes" appear from 4 homes, "Browse by area" from 2 areas, "New projects" once `projects` has one.
 
 ## Good to know
+- The search box finds homes by any word in their title, place, details or description, in English and Arabic. New homes are searchable as soon as they are added.
 - Every WhatsApp button goes to Farah's number (`wa` in data.js). The footer lists both numbers (`team`).
 - `index.html` has `<meta name="robots" content="noindex">`. Delete that line when Google should list the site.
 - Fonts: Marcellus, Manrope, Noto Kufi Arabic, IBM Plex Sans Arabic (all SIL Open Font License).

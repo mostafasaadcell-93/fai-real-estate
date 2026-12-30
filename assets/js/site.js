@@ -52,7 +52,7 @@
   }
 
   /* search */
-  const F = { deal: "", area: "", type: "", max: "", sort: "", saved: false }; let tab = "buy";
+  const F = { deal: "", area: "", type: "", max: "", sort: "", q: "", saved: false }; let tab = "buy";
   const opts = (o, v) => o.map(([k, t]) => `<option value="${k}"${String(v) === String(k) ? " selected" : ""}>${esc(t)}</option>`).join("");
   const areaOpts = (v) => opts([["", L("All areas", "كل المناطق")]], v) + D.areas.filter((r) => !r.in).map((r) => {
     const kids = D.areas.filter((a) => a.in && up(a.id).includes(r.id)), name = (a) => (a.in === r.id ? "" : tx(area(a.in).n) + L(", ", "، ")) + tx(a.n);
@@ -62,7 +62,39 @@
   const BUD = { buy: [500000, 1000000, 2000000, 3000000], rent: [1000, 1500, 3000, 5000, 7000] };
   const O = { deal: () => [["", L("Buy or rent", "شراء أو إيجار")], ["buy", L("Buy", "شراء")], ["rent", L("Rent", "إيجار")]], type: () => [["", L("All types", "كل الأنواع")], ...Object.entries(D.types).map(([k, t]) => [k, tx(t)])], max: (d) => [["", L("Any budget", "أي ميزانية")], ...(BUD[d] || []).map((b) => [b, L("Up to ", "لحد ") + usd(b) + (d === "rent" ? L(" a month", " بالشهر") : "")])], sort: () => [["", L("Newest first", "الأحدث أولًا")], ["low", L("Lowest price", "الأقل سعرًا")], ["high", L("Highest price", "الأعلى سعرًا")], ["big", L("Largest", "الأكبر مساحة")]] };
   const NAME = () => ({ deal: L("Buy or rent", "شراء أو إيجار"), area: L("Area", "المنطقة"), type: L("Property type", "نوع العقار"), max: L("Budget", "الميزانية"), sort: L("Sort", "الترتيب") });
-  const hit = (l, f) => (f.saved ? saved.has(l.id) : (!f.deal || l.deal === f.deal) && (!f.area || within(l, f.area)) && (!f.type || l.type === f.type) && (!f.max || cost(l) <= +f.max));
+  const hit = (l, f) => (!f.q || found(l, f.q)) && (f.saved ? saved.has(l.id) : (!f.deal || l.deal === f.deal) && (!f.area || within(l, f.area)) && (!f.type || l.type === f.type) && (!f.max || cost(l) <= +f.max));
+  /* search by words: every place, price, detail and description, in English and Arabic, forgiving small typos */
+  const SAME = { flat: "apartment", lift: "elevator", garage: "parking", ac: "conditioning" }, COUNT = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+  const SKIP = new Set("a an the in at on of for with and or to near by i want need looking home house property from is me my show all ب في مع من على عال او و بدي بيت بيوت عقار".split(" "));
+  const plain = (s) => String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f\u064b-\u065f\u0670\u0640\u2066-\u2069\u200e\u200f]/g, "").replace(/[\u0660-\u0669]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").replace(/ئ/g, "ي")
+    .replace(/(\d)[,.](?=\d{3}(?!\d))/g, "$1").replace(/(\d+(?:\.\d+)?)\s*(million|مليون)|\b(\d{1,2}(?:\.\d+)?)m\b(?!2)/g, (_, a, b, c) => Math.round((a || c) * 1e6)).replace(/(\d+(?:\.\d+)?)\s*(?:k\b|الف)/g, (_, n) => Math.round(n * 1e3)).replace(/wi-?\s?fi/g, "wifi").replace(/un-?\s?furnished/g, "unfurnished").replace(/(غير|مش) مفروش/g, "غيرمفروش");
+  const words = (s) => plain(s).match(/[a-z]+|[\u0621-\u064a]+|\d+(?:\.\d+)?/g) || [];
+  const stem = (w) => (/^[a-z]{4,}s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : /[\u0621-\u064a]{3,}ه$/.test(w) ? w.slice(0, -1) : w), bare = (w) => w.replace(/^(وال|بال|عال|ال|لل)(?=.{3})/, "").replace(/^[وبل](?=.{4})/, "");
+  const parks = (l) => { const p = l.f.find((x) => x[0][0] === "Parking"); return p ? +(p[1][0].match(/\d+/) || [1])[0] : 0; };
+  const TWIN = [["maid", "helper"], ["مسبح", "مسابح"], ["موقف", "مواقف", "موقفين", "كاراج"], ["صالون", "صالونات", "صالونين"], ["بلكون", "شرفه"], ["جنينه", "حديقه"], ["patio", "باسيو"]];
+  const bag = new Map(D.listings.map((l) => {
+    const no = l.f.filter((x) => x[1][0] === "No").map((x) => x[0][0]), txt = [l.t, l.place, l.s, D.types[l.type], ...up(l.area).map((i) => area(i).n), ...l.f.filter((x) => x[1][0] !== "No").flat()].flat();
+    txt.push(l.price, l.sqm || "", l.deal === "rent" ? "rent rental lease monthly إيجار للإيجار استئجار أجار شهري" : "sale buy sell purchase بيع للبيع شراء", l.beds ? beds(l.beds) + " bedroom غرفة نوم" : "", no.includes("Furnished") ? "unfurnished غير مفروشة" : "");
+    return [l.id, new Set(words(txt.join(" ")).flatMap((w) => [w, stem(w), bare(w), ...(TWIN.find((g) => g.includes(w) || g.includes(bare(w))) || [])]))];
+  }));
+  const typo = (a, b) => { let r = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const n = [i]; for (let j = 1; j <= b.length; j++) n[j] = Math.min(r[j] + 1, n[j - 1] + 1, r[j - 1] + (a[i - 1] !== b[j - 1])); r = n; } return r[b.length]; };
+  const asks = (q) => {
+    const t = []; let s = " " + plain(q).replace(/[a-z]+/g, (w) => COUNT[w] || w) + " "; const take = (re, f) => (s = s.replace(re, (...m) => { t.push(f(+m[1])); return " "; }));
+    take(/(?:under|below|less than|up to|max|maximum|تحت|اقل من|لحد|لغايه)\s*\$?\s*(\d+)\s*\$?/g, (n) => (l) => cost(l) <= n); take(/(?:over|above|more than|at least|min|minimum|فوق|اكتر من|اكثر من)\s*\$?\s*(\d+)\s*\$?/g, (n) => (l) => cost(l) >= n);
+    take(/(\d+)\s*(?:-\s*)?(?:bed ?rooms?|beds?|br|غرف نوم|غرفه نوم|غرف|غرفه)(?![a-z\u0621-\u064a])/g, (n) => (l) => l.beds === n); take(/(\d+)\s*(?:bath ?rooms?|baths?|حمامات|حمام)(?![a-z\u0621-\u064a])/g, (n) => (l) => l.baths === n);
+    take(/(\d+)\s*(?:parking ?(?:spaces?|spots?|lots?)?|car ?parks?|cars?|مواقف|موقف)(?![a-z\u0621-\u064a])/g, (n) => (l) => parks(l) === n); take(/(\d+)\s*(?:sqm|sq ?m|m2|m²|meters?|metres?|m|متر|م)(?![a-z\u0621-\u064a])/g, (n) => (l) => l.sqm && Math.abs(l.sqm - n) <= n * .1);
+    for (const w of words(s)) {
+      if (SKIP.has(w) || SKIP.has(stem(w))) continue; const k = stem(SAME[w] || w), ks = [k, stem(bare(w))], has = (l) => { const b = bag.get(l.id); return /^\d/.test(k) ? b.has(k) : [...b].some((x) => ks.some((y) => x.startsWith(y))); };
+      if (D.listings.some(has) || /^\d/.test(k) || k.length < 4) { t.push(has); continue; }
+      const far = k.length > 6 ? 2 : 1; t.push((l) => [...bag.get(l.id)].some((x) => x.length > 3 && typo(k, x) <= far));
+    }
+    return t;
+  };
+  let asked = ["", []]; const found = (l, q) => { if (asked[0] !== q) asked = [q, asks(q)]; return asked[1].every((f) => f(l)); };
+  const qHome = $("#qHome"), qAll = $("#qAll"), hint = () => { [qHome, qAll].forEach((f) => { f.q.placeholder = phone.matches ? L("Area, price, jacuzzi...", "منطقة، سعر، جاكوزي، دوبلكس...") : L("Search anything: an area, a price, jacuzzi, sea view, duplex...", "ابحث عن أي شي: منطقة، سعر، جاكوزي، إطلالة بحر، دوبلكس..."); f.q.setAttribute("aria-label", L("Search homes", "ابحث بالبيوت")); }); };
+  qHome.addEventListener("submit", (e) => { e.preventDefault(); const q = qHome.q.value.trim(); clear(); qHome.q.value = ""; qHome.q.blur(); go(q ? "find/" + encodeURIComponent(q) : "properties"); });
+  qAll.addEventListener("submit", (e) => { e.preventDefault(); qAll.q.blur(); });
+  qAll.addEventListener("input", () => { F.q = qAll.q.value; const q = F.q.trim(); history.replaceState(null, "", q ? "#find/" + encodeURIComponent(q) : "#properties"); results(); });
   const find = $("#find");
   function findUI() {
     const old = Object.fromEntries(new FormData(find)); tab = old.goal || tab;
@@ -70,15 +102,16 @@
   }
   const cur = () => { const v = Object.fromEntries(new FormData(find)); return { deal: v.goal, area: v.area, type: "", max: v.max }; };
   function findN() { const n = D.listings.filter((l) => hit(l, cur())).length; $(".btn", find).textContent = tab === "sell" ? L("Tell us", "خبّرنا") : n ? L("Show ", "شوف ") + homes(n) : L("Nothing yet, ask us", "ما في شي بعد، اسألنا"); }
-  find.addEventListener("change", (e) => { if (e.target.name === "goal") { tab = e.target.value; find.elements.max.value = ""; findUI(); find.elements.goal.focus(); } else findN(); }); find.addEventListener("submit", (e) => { e.preventDefault(); if (tab === "sell") return go("sell"); Object.assign(F, cur(), { saved: false }); go("properties"); });
+  find.addEventListener("change", (e) => { if (e.target.name === "goal") { tab = e.target.value; find.elements.max.value = ""; findUI(); find.elements.goal.focus(); } else findN(); }); find.addEventListener("submit", (e) => { e.preventDefault(); if (tab === "sell") return go("sell"); Object.assign(F, cur(), { q: "", saved: false }); go("properties"); });
   function results() {
-    $("#propsH").textContent = F.saved ? L("Your saved homes", "بيوتك المحفوظة") : (F.deal === "rent" ? L("Homes to rent", "بيوت للإيجار") : F.deal === "buy" ? L("Homes to buy", "بيوت للبيع") : L("All homes", "كل البيوت")) + (F.area ? L(" in ", " ب") + tx(area(F.area).n) : "");
+    hint(); if (qAll.q.value !== F.q) qAll.q.value = F.q; const q = F.q.trim();
+    $("#propsH").textContent = F.saved ? L("Your saved homes", "بيوتك المحفوظة") : (F.deal === "rent" ? L("Homes to rent", "بيوت للإيجار") : F.deal === "buy" ? L("Homes to buy", "بيوت للبيع") : L("All homes", "كل البيوت")) + (F.area ? L(" in ", " ب") + tx(area(F.area).n) : "") + (q ? L(": ", ": ") + q : "");
     const r = D.listings.filter((l) => hit(l, F)); if (F.sort) r.sort({ low: (a, b) => cost(a) - cost(b), high: (a, b) => cost(b) - cost(a), big: (a, b) => (b.sqm || 0) - (a.sqm || 0) }[F.sort]); $("#count").textContent = r.length ? homes(r.length) : "";
     const box = $("#filters"); box.innerHTML = ["deal", "area", "type", "max", "sort"].filter((k) => k !== "max" || F.deal).map((k) => `<select data-f="${k}" aria-label="${NAME()[k]}">${pick(k, F.deal, F[k])}</select>`).join(""); const sv = el("button", "", L("Saved", "المحفوظة") + " (" + saved.size + ")"); sv.type = "button"; sv.setAttribute("aria-pressed", F.saved); sv.onclick = () => { F.saved = !F.saved; results(); }; box.append(sv);
     $$("select", box).forEach((s) => (s.onchange = () => { const k = s.dataset.f; F[k] = s.value; if (k === "deal") F.max = ""; if (k !== "sort") F.saved = false; results(); $(`[data-f=${k}]`).focus(); }));
-    const g = $("#results"); g.replaceChildren(...r.map(card)); if (!r.length) { const e = el("div", "empty"), b = F.saved ? link("#properties", "btn", L("See all homes", "شوف كل البيوت")) : link(wa(L("Hello FAI Real Estate, I'm looking for a home.", "مرحبا، عم دوّر على بيت.")), "btn", L("Tell us on WhatsApp", "خبّرنا عالواتساب")); if (F.saved) b.onclick = () => clear(); e.append(el("p", "", F.saved ? L("Tap the heart on a home to keep it here.", "اضغط القلب على أي بيت ليبقى هون.") : L("Nothing matches yet. Tell us what you want and we'll look for it.", "ما في شي مطابق بعد. خبّرنا شو بدّك ومندوّرلك عليه.")), b); g.append(e); } syncSaved();
+    const g = $("#results"); g.replaceChildren(...r.map(card)); if (!r.length) { const e = el("div", "empty"), b = F.saved ? link("#properties", "btn", L("See all homes", "شوف كل البيوت")) : link(wa(q ? L("Hello FAI Real Estate, I'm looking for: ", "مرحبا، عم دوّر على: ") + q : L("Hello FAI Real Estate, I'm looking for a home.", "مرحبا، عم دوّر على بيت.")), "btn", L("Tell us on WhatsApp", "خبّرنا عالواتساب")); if (F.saved) b.onclick = () => clear(); const more = link("#properties", "more", L("See all homes", "شوف كل البيوت")); more.onclick = () => clear(); e.append(el("p", "", F.saved && !q ? L("Tap the heart on a home to keep it here.", "اضغط القلب على أي بيت ليبقى هون.") : L("Nothing matches yet. Tell us what you want and we'll look for it.", "ما في شي مطابق بعد. خبّرنا شو بدّك ومندوّرلك عليه.")), b); if (!F.saved) e.append(more); g.append(e); } syncSaved();
   }
-  const clear = (o) => Object.assign(F, { deal: "", area: "", type: "", max: "", saved: false }, o);
+  const clear = (o) => Object.assign(F, { deal: "", area: "", type: "", max: "", q: "", saved: false }, o);
 
   /* one home */
   function listing(l) {
@@ -127,9 +160,9 @@
   const show = (v) => { view = v; ["home", "properties", "listing"].forEach((n) => ($("#view-" + n).hidden = n !== v)); fab(); };
   function route(keep) {
     shut(); if (sheet.open) sheet.close(); let h = decodeURIComponent(location.hash.slice(1)); const top = () => keep || scrollTo({ top: 0, behavior: "instant" }), to = (i) => keep || requestAnimationFrame(() => $("#" + i).scrollIntoView({ behavior: still ? "auto" : "smooth" }));
-    if (!keep) { if (h === "buy" || h === "rent") clear({ deal: h }); if (h.startsWith("in/") && area(h.slice(3))) clear({ area: h.slice(3) }); if (h === "saved") clear({ saved: true }); }
-    if (/^(buy|rent|saved|in\/.*)$/.test(h)) h = "properties"; const l = h.startsWith("p/") && byId(h.slice(2)); document.title = (l ? tx(l.t) + " | " : "") + L("FAI Real Estate | Luxury homes in Lebanon", "FAI Real Estate | عقارات فخمة بلبنان");
-    if (l) { listing(l); show("listing"); return top(); } if (h === "properties") { show("properties"); results(); return top(); }
+    if (!keep) { if (h === "buy" || h === "rent") clear({ deal: h }); if (h.startsWith("in/") && area(h.slice(3))) clear({ area: h.slice(3) }); if (h === "saved") clear({ saved: true }); if (h === "search") clear(); if (h === "properties") F.q = ""; if (h.startsWith("find/")) F.q = h.slice(5); }
+    const type = h === "search"; if (/^(buy|rent|saved|search|in\/.*|find\/[^]*)$/.test(h)) h = "properties"; const l = h.startsWith("p/") && byId(h.slice(2)); document.title = (l ? tx(l.t) + " | " : "") + L("FAI Real Estate | Luxury homes in Lebanon", "FAI Real Estate | عقارات فخمة بلبنان");
+    if (l) { listing(l); show("listing"); return top(); } if (h === "properties") { show("properties"); results(); top(); if (type && !keep) qAll.q.focus({ preventScroll: true }); return; }
     if (h === "contact") return to("contact"); if (["sell", "invest", "projects", "areas", "homes"].includes(h)) { show("home"); return to(h); } show("home"); top();
   }
   addEventListener("hashchange", () => route()); document.addEventListener("click", (e) => { const a = e.target.closest('a[href^="#"]'); if (a && a.getAttribute("href") === location.hash && !e.defaultPrevented) { e.preventDefault(); route(); } });
@@ -139,6 +172,6 @@
   /* intro: the logo rises, the roofline draws, the name settles, the panel lifts */
   function intro() { const b = $("#intro"); if (!root.classList.contains("intro-on")) return b.remove(); store("farah-intro", 1, true); let over = false; const end = () => { if (over) return; over = true; root.classList.remove("intro-on"); b.remove(); }; b.addEventListener("animationend", (e) => { if (e.animationName === "lift") end(); }); b.addEventListener("click", () => b.classList.add("go")); setTimeout(end, 4600); }
 
-  function renderAll() { staticText(); home(); findUI(); ownForm(); calc(); if (view === "properties") results(); syncSaved(); }
+  function renderAll() { staticText(); hint(); home(); findUI(); ownForm(); calc(); if (view === "properties") results(); syncSaved(); }
   if (!location.hash && "scrollRestoration" in history) history.scrollRestoration = "manual"; renderAll(); route(); intro(); fab();
 })();
